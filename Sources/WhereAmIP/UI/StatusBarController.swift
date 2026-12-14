@@ -195,6 +195,7 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
 
         // 3. 个性化设置子菜单
         menu.addItem(buildDisplayModeSubmenu())
+        menu.addItem(buildIPProtocolSubmenu())
         menu.addItem(buildRefreshPresetSubmenu())
 
         let notifyItem = NSMenuItem(
@@ -267,6 +268,30 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
         return parent
     }
 
+    private func buildIPProtocolSubmenu() -> NSMenuItem {
+        let parent = NSMenuItem(title: "IP 协议偏好", action: nil, keyEquivalent: "")
+        let sub = NSMenu(title: "IP 协议偏好")
+        let current = settings.ipProtocolPreference
+
+        for preference in IPProtocolPreference.allCases {
+            let item = NSMenuItem(
+                title: preference.title,
+                action: #selector(selectIPProtocolPreference(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = preference.rawValue
+            item.state = (preference == current) ? .on : .off
+            sub.addItem(item)
+        }
+
+        sub.addItem(.separator())
+        sub.addItem(makeSubtleMenuItem(text: "💡 若 IPv4 走代理、IPv6 直连，建议选择「仅 IPv4」"))
+
+        parent.submenu = sub
+        return parent
+    }
+
     private func buildRefreshPresetSubmenu() -> NSMenuItem {
         let parent = NSMenuItem(title: "自动刷新策略", action: nil, keyEquivalent: "")
         let sub = NSMenu(title: "自动刷新策略")
@@ -331,6 +356,14 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
         guard let raw = sender.representedObject as? String,
               let mode = DisplayMode(rawValue: raw) else { return }
         settings.displayMode = mode
+    }
+
+    @objc private func selectIPProtocolPreference(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let preference = IPProtocolPreference(rawValue: raw),
+              preference != settings.ipProtocolPreference else { return }
+        settings.ipProtocolPreference = preference
+        scheduler.triggerProtocolChangedRefresh()
     }
 
     @objc private func selectRefreshPreset(_ sender: NSMenuItem) {

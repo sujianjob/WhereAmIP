@@ -2,12 +2,25 @@ import AppKit
 import Foundation
 
 // 支持通过 `--check` 或 `--cli` 参数在终端快速验证探测链路与国旗转换
+// 可选附加协议参数：`--ipv4` / `--ipv6` / `--auto`
 if CommandLine.arguments.contains("--check") || CommandLine.arguments.contains("--cli") {
+    let args = CommandLine.arguments
+    let preference: IPProtocolPreference
+    if args.contains("--ipv4") {
+        preference = .ipv4Only
+    } else if args.contains("--ipv6") {
+        preference = .ipv6Only
+    } else if args.contains("--auto") {
+        preference = .auto
+    } else {
+        preference = MainActor.assumeIsolated { AppSettings.shared.ipProtocolPreference }
+    }
+
     Task.detached {
-        print("🔍 [WhereAmIP] 正在探测当前公网出口 IP 与国家归属地...")
+        print("🔍 [WhereAmIP] 正在探测当前公网出口 IP 与国家归属地 (协议: \(preference.title))...")
         let startTime = Date()
         do {
-            let info = try await IPService.shared.fetchCurrentIPInfo()
+            let info = try await IPService.shared.fetchCurrentIPInfo(preference: preference)
             let elapsedMs = Int(Date().timeIntervalSince(startTime) * 1000)
             print("✅ 探测成功 (\(elapsedMs) ms):")
             print("   状态栏预览 : \(info.flagEmoji) \(info.countryCode)")

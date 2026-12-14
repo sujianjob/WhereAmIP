@@ -113,6 +113,12 @@ public final class RefreshScheduler {
         triggerImmediateRefresh(reason: "手动刷新")
     }
 
+    /// 用户切换 IP 协议偏好（仅 IPv4 / 仅 IPv6 / 自动）时立即重新探测
+    public func triggerProtocolChangedRefresh() {
+        debounceTask?.cancel()
+        executeFetch(reason: "切换协议偏好", suppressNotification: true)
+    }
+
     // MARK: - 第一层：系统与网络事件处理 + 1.5s 防抖
 
     private func setupMonitorCallbacks() {
@@ -211,21 +217,23 @@ public final class RefreshScheduler {
 
     // MARK: - 执行网络探测与变更通知
 
-    private func executeFetch(reason: String) {
+    private func executeFetch(reason: String, suppressNotification: Bool = false) {
         fetchTask?.cancel()
         lastTriggerReason = reason
         state = .loading(previous: lastLoadedInfo)
 
+        let protocolPreference = settings.ipProtocolPreference
+
         fetchTask = Task { @MainActor [weak self] in
             guard let self else { return }
             do {
-                let info = try await self.ipService.fetchCurrentIPInfo()
+                let info = try await self.ipService.fetchCurrentIPInfo(preference: protocolPreference)
                 guard !Task.isCancelled else { return }
 
                 // 检测最近一次查询出口 IP 是否发生变化
                 if let previous = self.lastLoadedInfo, previous.ip != info.ip {
                     self.previousDistinctInfo = previous
-                    if self.settings.notifyOnIPChange {
+                    if !suppressNotification && self.settings.notifyOnIPChange {
                         self.notificationManager.sendIPChangedNotification(from: previous, to: info)
                     }
                 }

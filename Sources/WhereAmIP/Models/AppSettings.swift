@@ -83,6 +83,27 @@ public enum RefreshPreset: String, CaseIterable, Sendable {
     }
 }
 
+/// 公网 IP 探测协议偏好
+public enum IPProtocolPreference: String, CaseIterable, Sendable {
+    /// 仅探测 IPv4（避免双栈代理分流不一致导致归属地来回跳动）
+    case ipv4Only = "ipv4_only"
+    /// 仅探测 IPv6
+    case ipv6Only = "ipv6_only"
+    /// 自动（系统默认双栈）
+    case auto = "auto"
+
+    public var title: String {
+        switch self {
+        case .ipv4Only:
+            return "仅 IPv4 (推荐，避免双栈跳动)"
+        case .ipv6Only:
+            return "仅 IPv6"
+        case .auto:
+            return "自动 (系统默认双栈)"
+        }
+    }
+}
+
 /// 应用偏好设置管理
 @MainActor
 public final class AppSettings {
@@ -92,6 +113,7 @@ public final class AppSettings {
     private let displayModeKey = "WhereAmIP.displayMode"
     private let refreshPresetKey = "WhereAmIP.refreshPreset"
     private let notifyOnIPChangeKey = "WhereAmIP.notifyOnIPChange"
+    private let ipProtocolPreferenceKey = "WhereAmIP.ipProtocolPreference"
 
     public var onChange: (() -> Void)?
 
@@ -133,6 +155,21 @@ public final class AppSettings {
         }
         set {
             defaults.set(newValue, forKey: notifyOnIPChangeKey)
+            onChange?()
+        }
+    }
+
+    /// 公网 IP 探测协议偏好（默认仅 IPv4，避免双栈代理分流不一致导致跳动）
+    public var ipProtocolPreference: IPProtocolPreference {
+        get {
+            guard let raw = defaults.string(forKey: ipProtocolPreferenceKey),
+                  let preference = IPProtocolPreference(rawValue: raw) else {
+                return .ipv4Only
+            }
+            return preference
+        }
+        set {
+            defaults.set(newValue.rawValue, forKey: ipProtocolPreferenceKey)
             onChange?()
         }
     }

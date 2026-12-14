@@ -17,11 +17,13 @@ fi
 
 echo "🔨 [1/4] 正在编译 Release 版本 (支持 Apple Silicon + Intel 通用二进制)..."
 if swift build -c release --arch arm64 --arch x86_64 2>/dev/null; then
-    BIN_PATH=".build/apple/Products/Release/${APP_NAME}"
+    BIN_DIR="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path 2>/dev/null)"
+    BIN_PATH="${BIN_DIR}/${APP_NAME}"
     echo "   ✅ 已生成通用二进制 (Universal Binary: arm64 + x86_64)"
 else
     swift build -c release
-    BIN_PATH=".build/release/${APP_NAME}"
+    BIN_DIR="$(swift build -c release --show-bin-path)"
+    BIN_PATH="${BIN_DIR}/${APP_NAME}"
     echo "   ✅ 已生成当前架构 Release 二进制"
 fi
 

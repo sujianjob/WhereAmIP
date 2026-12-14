@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// IP 探测错误类型
@@ -5,6 +6,7 @@ public enum IPServiceError: Error, LocalizedError {
     case allProvidersFailed([String])
     case invalidResponse
     case decodingFailed
+    case protocolMismatch(expected: IPProtocolPreference, actualIP: String)
 
     public var errorDescription: String? {
         switch self {
@@ -14,6 +16,8 @@ public enum IPServiceError: Error, LocalizedError {
             return "服务器返回无效响应"
         case .decodingFailed:
             return "响应数据解析失败"
+        case .protocolMismatch(let expected, let actualIP):
+            return "返回 IP(\(actualIP)) 不符合协议要求(\(expected.rawValue))"
         }
     }
 }
@@ -27,15 +31,9 @@ public actor IPService {
 
     public init() {}
 
-    /// 按优先级依次尝试多个探测源，获取当前出口 IP 归属地信息
-    public func fetchCurrentIPInfo() async throws -> IPInfo {
-        let providers: [(name: String, fetcher: @Sendable () async throws -> IPInfo)] = [
-            ("ipwho.is", { try await self.fetchFromIPWhoIs() }),
-            ("ip.sb", { try await self.fetchFromIPSb() }),
-            ("ipinfo.io", { try await self.fetchFromIPInfo() }),
-            ("ip-api.com", { try await self.fetchFromIPAPI() }),
-            ("Cloudflare Trace", { try await self.fetchFromCloudflareTrace() })
-        ]
+    /// 按协议偏好与优先级依次尝试多个探测源，获取当前出口 IP 归属地信息
+    public func fetchCurrentIPInfo(preference: IPProtocolPreference = .auto) async throws -> IPInfo {
+        let providers = makeProviders(for: preference)
 
         var failureReasons: [String] = []
 
@@ -45,6 +43,9 @@ public actor IPService {
                 guard !info.ip.isEmpty, info.countryCode.count == 2 else {
                     throw IPServiceError.decodingFailed
                 }
+                guard Self.matches(ip: info.ip, preference: preference) else {
+                    throw IPServiceError.protocolMismatch(expected: preference, actualIP: info.ip)
+                }
                 return info
             } catch {
                 failureReasons.append("\(provider.name): \(error.localizedDescription)")
@@ -53,6 +54,118 @@ public actor IPService {
         }
 
         throw IPServiceError.allProvidersFailed(failureReasons)
+    }
+
+    private func makeProviders(
+        for preference: IPProtocolPreference
+    ) -> [(name: String, fetcher: @Sendable () async throws -> IPInfo)] {
+        switch preference {
+        case .ipv4Only:
+            return [
+                ("ip.sb (IPv4)", {
+                    try await self.fetchFromIPSb(
+                        urlString: "https://api-ipv4.ip.sb/geoip",
+                        source: "ip.sb (IPv4)"
+                    )
+                }),
+                ("ipinfo.io (IPv4)", {
+                    try await self.fetchFromIPInfo(
+                        urlString: "https://ipinfo.io/json",
+                        source: "ipinfo.io (IPv4)"
+                    )
+                }),
+                ("ident.me (IPv4)", {
+                    try await self.fetchFromIdentMe(
+                        urlString: "https://4.ident.me/json",
+                        source: "ident.me (IPv4)"
+                    )
+                }),
+                ("ip-api.com (IPv4)", {
+                    try await self.fetchFromIPAPI(source: "ip-api.com (IPv4)")
+                }),
+                ("Cloudflare (IPv4)", {
+                    try await self.fetchFromCloudflareTrace(
+                        urlString: "https://1.1.1.1/cdn-cgi/trace",
+                        source: "Cloudflare (IPv4)"
+                    )
+                })
+            ]
+
+        case .ipv6Only:
+            return [
+                ("ip.sb (IPv6)", {
+                    try await self.fetchFromIPSb(
+                        urlString: "https://api-ipv6.ip.sb/geoip",
+                        source: "ip.sb (IPv6)"
+                    )
+                }),
+                ("ipinfo.io (IPv6)", {
+                    try await self.fetchFromIPInfo(
+                        urlString: "https://v6.ipinfo.io/json",
+                        source: "ipinfo.io (IPv6)"
+                    )
+                }),
+                ("ident.me (IPv6)", {
+                    try await self.fetchFromIdentMe(
+                        urlString: "https://6.ident.me/json",
+                        source: "ident.me (IPv6)"
+                    )
+                }),
+                ("Cloudflare (IPv6)", {
+                    try await self.fetchFromCloudflareTrace(
+                        urlString: "https://[2606:4700:4700::1111]/cdn-cgi/trace",
+                        source: "Cloudflare (IPv6)"
+                    )
+                })
+            ]
+
+        case .auto:
+            return [
+                ("ipwho.is", { try await self.fetchFromIPWhoIs() }),
+                ("ip.sb", {
+                    try await self.fetchFromIPSb(
+                        urlString: "https://api.ip.sb/geoip",
+                        source: "ip.sb"
+                    )
+                }),
+                ("ipinfo.io", {
+                    try await self.fetchFromIPInfo(
+                        urlString: "https://ipinfo.io/json",
+                        source: "ipinfo.io"
+                    )
+                }),
+                ("ip-api.com", { try await self.fetchFromIPAPI(source: "ip-api.com") }),
+                ("Cloudflare Trace", {
+                    try await self.fetchFromCloudflareTrace(
+                        urlString: "https://www.cloudflare.com/cdn-cgi/trace",
+                        source: "Cloudflare"
+                    )
+                })
+            ]
+        }
+    }
+
+    // MARK: - IP 协议版本校验
+
+    private static func matches(ip: String, preference: IPProtocolPreference) -> Bool {
+        switch preference {
+        case .auto:
+            return true
+        case .ipv4Only:
+            return isIPv4(ip)
+        case .ipv6Only:
+            return isIPv6(ip)
+        }
+    }
+
+    private static func isIPv4(_ ip: String) -> Bool {
+        var addr = in_addr()
+        return ip.withCString { inet_pton(AF_INET, $0, &addr) } == 1
+    }
+
+    private static func isIPv6(_ ip: String) -> Bool {
+        var addr = in6_addr()
+        return ip.withCString { inet_pton(AF_INET6, $0, &addr) } == 1
     }
 
     // MARK: - 独立无缓存请求会话（避免切换节点后复用旧 Socket 连接池）
@@ -137,8 +250,8 @@ public actor IPService {
         let asn: Int?
     }
 
-    private func fetchFromIPSb() async throws -> IPInfo {
-        let url = URL(string: "https://api.ip.sb/geoip")!
+    private func fetchFromIPSb(urlString: String, source: String) async throws -> IPInfo {
+        let url = URL(string: urlString)!
         let data = try await performGET(url: url)
         let decoded = try JSONDecoder().decode(IPSbResponse.self, from: data)
         guard let code = decoded.country_code, !code.isEmpty else {
@@ -152,11 +265,11 @@ public actor IPService {
             city: decoded.city,
             isp: decoded.isp ?? decoded.organization,
             asn: decoded.asn.map { "AS\($0)" },
-            source: "ip.sb"
+            source: source
         )
     }
 
-    // MARK: - 源 3: ipinfo.io (HTTPS, 经典权威源)
+    // MARK: - 源 3: ipinfo.io (HTTPS, 经典权威源，支持纯 IPv4 / 纯 IPv6 端点)
 
     private struct IPInfoResponse: Decodable {
         let ip: String
@@ -166,8 +279,8 @@ public actor IPService {
         let org: String?
     }
 
-    private func fetchFromIPInfo() async throws -> IPInfo {
-        let url = URL(string: "https://ipinfo.io/json")!
+    private func fetchFromIPInfo(urlString: String, source: String) async throws -> IPInfo {
+        let url = URL(string: urlString)!
         let data = try await performGET(url: url)
         let decoded = try JSONDecoder().decode(IPInfoResponse.self, from: data)
         guard let code = decoded.country, !code.isEmpty else {
@@ -193,11 +306,41 @@ public actor IPService {
             city: decoded.city,
             isp: isp,
             asn: asn,
-            source: "ipinfo.io"
+            source: source
         )
     }
 
-    // MARK: - 源 4: ip-api.com (高可用备用)
+    // MARK: - 源 4: ident.me (HTTPS, 支持纯 IPv4 / 纯 IPv6 端点)
+
+    private struct IdentMeResponse: Decodable {
+        let ip: String
+        let cc: String?
+        let country: String?
+        let city: String?
+        let aso: String?
+        let asn: Int?
+    }
+
+    private func fetchFromIdentMe(urlString: String, source: String) async throws -> IPInfo {
+        let url = URL(string: urlString)!
+        let data = try await performGET(url: url)
+        let decoded = try JSONDecoder().decode(IdentMeResponse.self, from: data)
+        guard let code = decoded.cc, !code.isEmpty else {
+            throw IPServiceError.decodingFailed
+        }
+        return IPInfo(
+            ip: decoded.ip,
+            countryCode: code,
+            countryName: decoded.country ?? code,
+            region: nil,
+            city: decoded.city,
+            isp: decoded.aso,
+            asn: decoded.asn.map { "AS\($0)" },
+            source: source
+        )
+    }
+
+    // MARK: - 源 5: ip-api.com (高可用备用)
 
     private struct IPAPIResponse: Decodable {
         let status: String?
@@ -210,7 +353,7 @@ public actor IPService {
         let `as`: String?
     }
 
-    private func fetchFromIPAPI() async throws -> IPInfo {
+    private func fetchFromIPAPI(source: String) async throws -> IPInfo {
         let url = URL(string: "http://ip-api.com/json/?fields=status,country,countryCode,regionName,city,isp,as,query")!
         let data = try await performGET(url: url)
         let decoded = try JSONDecoder().decode(IPAPIResponse.self, from: data)
@@ -231,14 +374,14 @@ public actor IPService {
             city: decoded.city,
             isp: decoded.isp,
             asn: asn,
-            source: "ip-api.com"
+            source: source
         )
     }
 
-    // MARK: - 源 5: Cloudflare Trace (终极保底，几乎永不限流)
+    // MARK: - 源 6: Cloudflare Trace (终极保底，几乎永不限流)
 
-    private func fetchFromCloudflareTrace() async throws -> IPInfo {
-        let url = URL(string: "https://www.cloudflare.com/cdn-cgi/trace")!
+    private func fetchFromCloudflareTrace(urlString: String, source: String) async throws -> IPInfo {
+        let url = URL(string: urlString)!
         let data = try await performGET(url: url)
         guard let text = String(data: data, encoding: .utf8) else {
             throw IPServiceError.decodingFailed
@@ -265,7 +408,7 @@ public actor IPService {
             city: nil,
             isp: dict["colo"].map { "Cloudflare POP (\($0))" },
             asn: nil,
-            source: "Cloudflare"
+            source: source
         )
     }
 }
