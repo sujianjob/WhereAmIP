@@ -18,8 +18,14 @@ let package = Package(
                 .linkedFramework("Network"),
                 .linkedFramework("SystemConfiguration"),
                 .linkedFramework("IOKit"),
-                .linkedFramework("UserNotifications")
+                .linkedFramework("UserNotifications"),
+                .linkedFramework("ServiceManagement")
             ]
+        ),
+        .testTarget(
+            name: "WhereAmIPTests",
+            dependencies: ["WhereAmIP"],
+            path: "Tests/WhereAmIPTests"
         )
     ]
 )
