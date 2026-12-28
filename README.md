@@ -99,12 +99,13 @@ swift run WhereAmIP --check
 git clone https://github.com/sujianjob/WhereAmIP.git
 cd WhereAmIP
 
-# 执行打包脚本
-./scripts/build_app.sh
+# 执行打包脚本（需显式指定 semver 版本号）
+VERSION=1.1.0 ./scripts/build_app.sh
 ```
 执行完成后，会在 `dist/` 目录下生成：
 - `dist/WhereAmIP.app`：已完成 Ad-hoc 本地签名及图标封装的标准 macOS 应用包。
-- `dist/WhereAmIP-v1.0.0.dmg`：带 `Applications` 快捷拖拽入口的 DMG 安装镜像。
+- `dist/WhereAmIP-v1.1.0.dmg`：带 `Applications` 快捷拖拽入口的 DMG 安装镜像。
+- `dist/SHA256SUMS`：DMG 安装镜像的 SHA-256 校验文件，可在 `dist/` 目录下运行 `shasum -a 256 -c SHA256SUMS` 校验完整性。
 
 ---
 
