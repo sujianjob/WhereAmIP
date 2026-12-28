@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build and Package Check
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache Swift build artifacts
+        uses: actions/cache@v4
+        with:
+          path: .build
+          key: ${{ runner.os }}-swift-build-${{ hashFiles('Package.swift', 'Package.resolved') }}
+          restore-keys: |
+            ${{ runner.os }}-swift-build-
+
+      - name: Build release binary
+        run: swift build -c release
+
+      - name: Dry-run packaging and checksum verification
+        env:
+          VERSION: 0.0.0-ci
+        run: |
+          set -euo pipefail
+          ./scripts/build_app.sh
+          test -d "dist/WhereAmIP.app"
+          test -f "dist/WhereAmIP-v${VERSION}.dmg"
+          test -f "dist/SHA256SUMS"
+          (cd dist && shasum -a 256 -c SHA256SUMS)

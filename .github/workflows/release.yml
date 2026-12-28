@@ -1,0 +1,125 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Semver version to release (e.g. 1.1.0 or v1.1.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build macOS DMG and Checksums
+    runs-on: macos-15
+    outputs:
+      version: ${{ steps.resolve_version.outputs.version }}
+      tag: ${{ steps.resolve_version.outputs.tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve and validate release version
+        id: resolve_version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
+            raw_version="${INPUT_VERSION}"
+          else
+            raw_version="${REF_NAME}"
+          fi
+
+          version="${raw_version#v}"
+          if [[ ! "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+            echo "::error::Invalid release version '${raw_version}'. Expected semver such as 1.1.0 or v1.1.0."
+            exit 1
+          fi
+
+          tag="v${version}"
+          if [ "${EVENT_NAME}" = "push" ] && [ "${REF_NAME}" != "${tag}" ]; then
+            echo "::error::Tag '${REF_NAME}' must match '${tag}'."
+            exit 1
+          fi
+
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+          echo "tag=${tag}" >> "${GITHUB_OUTPUT}"
+
+      - name: Build Universal Binary, DMG, and SHA256SUMS
+        env:
+          VERSION: ${{ steps.resolve_version.outputs.version }}
+        run: |
+          set -euo pipefail
+          ./scripts/build_app.sh
+          test -d "dist/WhereAmIP.app"
+          test -f "dist/WhereAmIP-v${VERSION}.dmg"
+          test -f "dist/SHA256SUMS"
+          (cd dist && shasum -a 256 -c SHA256SUMS)
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: |
+            dist/WhereAmIP-v${{ steps.resolve_version.outputs.version }}.dmg
+            dist/SHA256SUMS
+          if-no-files-found: error
+
+  release:
+    name: Attest and Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+          path: dist
+
+      - name: Verify SHA256SUMS
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c SHA256SUMS)
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/WhereAmIP-v${{ needs.build.outputs.version }}.dmg
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          VERSION: ${{ needs.build.outputs.version }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          dmg_path="dist/WhereAmIP-v${VERSION}.dmg"
+          checksums_path="dist/SHA256SUMS"
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" \
+              "${dmg_path}" \
+              "${checksums_path}" \
+              --clobber
+          else
+            gh release create "${TAG}" \
+              "${dmg_path}" \
+              "${checksums_path}" \
+              --target "${TARGET_SHA}" \
+              --title "WhereAmIP ${TAG}" \
+              --generate-notes
+          fi
