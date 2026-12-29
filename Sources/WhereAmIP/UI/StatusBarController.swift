@@ -8,6 +8,7 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
     private let menu: NSMenu
     private let scheduler: RefreshScheduler
     private let settings = AppSettings.shared
+    private let launchAtLoginManager: LaunchAtLoginManager
 
     private let timeFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -15,8 +16,12 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
         return formatter
     }()
 
-    public init(scheduler: RefreshScheduler) {
+    public init(
+        scheduler: RefreshScheduler,
+        launchAtLoginManager: LaunchAtLoginManager = .shared
+    ) {
         self.scheduler = scheduler
+        self.launchAtLoginManager = launchAtLoginManager
         self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         self.menu = NSMenu()
         super.init()
@@ -207,6 +212,42 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
         notifyItem.state = settings.notifyOnIPChange ? .on : .off
         menu.addItem(notifyItem)
 
+        let isLaunchAtLoginSupported = launchAtLoginManager.isSupported
+        let launchAtLoginItem = NSMenuItem(
+            title: "开机自动启动",
+            action: isLaunchAtLoginSupported ? #selector(toggleLaunchAtLogin) : nil,
+            keyEquivalent: ""
+        )
+        launchAtLoginItem.target = isLaunchAtLoginSupported ? self : nil
+        launchAtLoginItem.isEnabled = isLaunchAtLoginSupported
+        launchAtLoginItem.state = launchAtLoginManager.isEnabled ? .on : .off
+        if !isLaunchAtLoginSupported {
+            launchAtLoginItem.toolTip = "仅支持在 .app 应用包中开启开机自动启动（请使用 scripts/build_app.sh 打包后运行）"
+        } else if launchAtLoginManager.requiresApproval {
+            launchAtLoginItem.toolTip = "需要在 macOS「系统设置 → 通用 → 登录项」中允许 WhereAmIP"
+        } else {
+            launchAtLoginItem.toolTip = "登录 macOS 时自动在状态栏启动 WhereAmIP"
+        }
+        menu.addItem(launchAtLoginItem)
+
+        if isLaunchAtLoginSupported {
+            if launchAtLoginManager.requiresApproval {
+                let approvalItem = makeSubtleActionMenuItem(
+                    text: "⚠️ 需要在系统设置中允许登录项（点击打开）",
+                    action: #selector(openLoginItemsSettings),
+                    toolTip: "点击打开 macOS「系统设置 → 通用 → 登录项」以允许 WhereAmIP 开机自启"
+                )
+                menu.addItem(approvalItem)
+            } else if let errorMessage = launchAtLoginManager.lastErrorMessage {
+                let errorItem = makeSubtleActionMenuItem(
+                    text: "⚠️ 开机启动设置失败，点击打开「登录项」设置",
+                    action: #selector(openLoginItemsSettings),
+                    toolTip: errorMessage
+                )
+                menu.addItem(errorItem)
+            }
+        }
+
         menu.addItem(.separator())
 
         // 4. 退出
@@ -236,6 +277,22 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
     private func makeSubtleMenuItem(text: String) -> NSMenuItem {
         let item = NSMenuItem(title: text, action: nil, keyEquivalent: "")
         item.isEnabled = false
+        let attr = NSAttributedString(
+            string: text,
+            attributes: [
+                .font: NSFont.systemFont(ofSize: 11),
+                .foregroundColor: NSColor.secondaryLabelColor
+            ]
+        )
+        item.attributedTitle = attr
+        return item
+    }
+
+    private func makeSubtleActionMenuItem(text: String, action: Selector, toolTip: String? = nil) -> NSMenuItem {
+        let item = NSMenuItem(title: text, action: action, keyEquivalent: "")
+        item.target = self
+        item.isEnabled = true
+        item.toolTip = toolTip
         let attr = NSAttributedString(
             string: text,
             attributes: [
@@ -374,6 +431,20 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
 
     @objc private func toggleNotifyOnIPChange() {
         settings.notifyOnIPChange.toggle()
+    }
+
+    @objc private func toggleLaunchAtLogin() {
+        let targetState = !launchAtLoginManager.isEnabled
+        launchAtLoginManager.setEnabled(targetState)
+        if launchAtLoginManager.requiresApproval {
+            launchAtLoginManager.openSystemSettingsLoginItems()
+        }
+        rebuildMenu()
+    }
+
+    @objc private func openLoginItemsSettings() {
+        launchAtLoginManager.openSystemSettingsLoginItems()
+        rebuildMenu()
     }
 
     @objc private func quitApp() {
